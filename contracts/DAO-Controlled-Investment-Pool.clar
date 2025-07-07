@@ -15,6 +15,9 @@
 (define-data-var total-staked-btc uint u0)
 (define-data-var voting-period uint u1440)
 
+(define-constant ERR_CANNOT_DELEGATE_TO_SELF (err u110))
+(define-constant ERR_DELEGATION_NOT_FOUND (err u111))
+
 (define-map user-stx-balance principal uint)
 (define-map user-btc-balance principal uint)
 (define-map user-voting-power principal uint)
@@ -238,4 +241,89 @@
     (var-set voting-period new-period)
     (ok new-period)
   )
+)
+
+
+(define-map user-delegates principal principal)
+(define-map delegate-power principal uint)
+
+(define-public (delegate-voting-power (delegate principal))
+  (begin
+    (asserts! (not (is-eq tx-sender delegate)) ERR_CANNOT_DELEGATE_TO_SELF)
+    (let (
+      (current-power (default-to u0 (map-get? user-voting-power tx-sender)))
+      (old-delegate (map-get? user-delegates tx-sender))
+    )
+      (asserts! (> current-power u0) ERR_NOT_AUTHORIZED)
+      (match old-delegate
+        old-del (map-set delegate-power old-del 
+          (- (default-to u0 (map-get? delegate-power old-del)) current-power))
+        true
+      )
+      (map-set user-delegates tx-sender delegate)
+      (map-set delegate-power delegate 
+        (+ (default-to u0 (map-get? delegate-power delegate)) current-power))
+      (ok delegate)
+    )
+  )
+)
+
+(define-public (revoke-delegation)
+  (let (
+    (current-power (default-to u0 (map-get? user-voting-power tx-sender)))
+    (delegate (unwrap! (map-get? user-delegates tx-sender) ERR_DELEGATION_NOT_FOUND))
+  )
+    (map-delete user-delegates tx-sender)
+    (map-set delegate-power delegate 
+      (- (default-to u0 (map-get? delegate-power delegate)) current-power))
+    (ok true)
+  )
+)
+
+(define-private (get-effective-voting-power (user principal))
+  (let (
+    (own-power (default-to u0 (map-get? user-voting-power user)))
+    (delegated-power (default-to u0 (map-get? delegate-power user)))
+  )
+    (+ own-power delegated-power)
+  )
+)
+
+(define-public (vote-with-delegation (proposal-id uint) (support bool))
+  (let (
+    (proposal (unwrap! (map-get? proposals proposal-id) ERR_PROPOSAL_NOT_FOUND))
+    (effective-power (get-effective-voting-power tx-sender))
+    (current-block stacks-block-height)
+  )
+    (asserts! (> effective-power u0) ERR_NOT_AUTHORIZED)
+    (asserts! (<= current-block (get end-block proposal)) ERR_VOTING_ENDED)
+    (asserts! (is-none (map-get? user-votes { proposal-id: proposal-id, voter: tx-sender })) ERR_ALREADY_VOTED)
+    
+    (map-set user-votes 
+      { proposal-id: proposal-id, voter: tx-sender }
+      { vote: support, power: effective-power }
+    )
+    
+    (if support
+      (map-set proposals proposal-id 
+        (merge proposal { votes-for: (+ (get votes-for proposal) effective-power) })
+      )
+      (map-set proposals proposal-id 
+        (merge proposal { votes-against: (+ (get votes-against proposal) effective-power) })
+      )
+    )
+    (ok true)
+  )
+)
+
+(define-read-only (get-user-delegate (user principal))
+  (map-get? user-delegates user)
+)
+
+(define-read-only (get-delegate-power (delegate principal))
+  (default-to u0 (map-get? delegate-power delegate))
+)
+
+(define-read-only (get-effective-power (user principal))
+  (get-effective-voting-power user)
 )
