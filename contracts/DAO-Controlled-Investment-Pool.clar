@@ -174,6 +174,7 @@
     
     (let ((passed (> (get votes-for proposal) (get votes-against proposal))))
       (map-set proposals proposal-id (merge proposal { passed: passed }))
+      (unwrap-panic (contract-call? .reputation-system update-proposal-reputation proposal-id (get proposer proposal) passed))
       (ok passed)
     )
   )
