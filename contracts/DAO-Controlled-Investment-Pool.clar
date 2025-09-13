@@ -328,3 +328,7 @@
 (define-read-only (get-effective-power (user principal))
   (get-effective-voting-power user)
 )
+
+(define-read-only (get-contract-owner-constant)
+  CONTRACT_OWNER
+)
